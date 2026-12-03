@@ -4,9 +4,10 @@
 import json
 
 import frappe
+from erpnext.accounts.utils import get_fiscal_year
 from frappe.model.workflow import apply_workflow
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import getdate
+from frappe.utils import add_months, getdate
 
 from dinext_projects_pl.dinext_projects_pl.budget_approval.bootstrap import (
     ACTION_APPROVE,
@@ -82,8 +83,7 @@ class TestProjectBudget(FrappeTestCase):
             delattr(frappe.conf, self.PLAN_APPROVAL_SITE_CONFIG_KEY)
 
     def test_save_plan_creates_pending_budget_and_monthly_distribution(self):
-        period_a = self._current_period()
-        period_b = self._next_period(period_a)
+        period_a, period_b = self._two_months_in_current_fiscal_year()
 
         response = save_budget_plan_for_approval(
             self.project.name,
@@ -211,8 +211,7 @@ class TestProjectBudget(FrappeTestCase):
         )
 
     def test_approve_budget_uses_exact_monthly_amounts_and_keeps_forecast(self):
-        period_a = self._current_period()
-        period_b = self._next_period(period_a)
+        period_a, period_b = self._two_months_in_current_fiscal_year()
         dimensions = [{"doc": "Task", "docname": self.task.name}]
         forecast_amounts = {
             (period_a.year, period_a.month): 1700000,
@@ -270,8 +269,7 @@ class TestProjectBudget(FrappeTestCase):
         self.assertEqual(actual_forecast_amounts, forecast_amounts)
 
     def test_save_plan_directly_updates_project_budget_when_approval_disabled(self):
-        period = self._current_period()
-        next_period = self._next_period(period)
+        period, next_period = self._two_months_in_current_fiscal_year()
         dimensions = [{"doc": "Task", "docname": self.task.name}]
         forecast_amounts = {
             (period.year, period.month): 1200,
@@ -505,10 +503,12 @@ class TestProjectBudget(FrappeTestCase):
         today = getdate()
         return frappe._dict(year=today.year, month=today.month)
 
-    def _next_period(self, period):
-        month = period.month + 1
-        year = period.year
-        if month > 12:
-            month = 1
-            year += 1
-        return frappe._dict(year=year, month=month)
+    def _two_months_in_current_fiscal_year(self):
+        _, year_start, _ = get_fiscal_year(getdate(), company=self.company)
+        # Start after the opening month so both months fit a mid-month fiscal start.
+        first_month = add_months(getdate(year_start).replace(day=1), 1)
+        second_month = add_months(first_month, 1)
+        return (
+            frappe._dict(year=first_month.year, month=first_month.month),
+            frappe._dict(year=second_month.year, month=second_month.month),
+        )
