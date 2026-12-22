@@ -17,7 +17,8 @@ IMAGE_REPOSITORY = "ghcr.io/dinext-pro/dinext-projects-pl-ci-bench"
 SHARED_REVISION = "6bfac99263af1a2c8ebcd4c37f179bd49ea58fdc"
 LEGACY_REVISION = "ebf810420404d802ecd1d11bf5f331dd70ebe492"
 RECIPE_FILES = (".github/ci/liquidity_bench.py", ".github/dinext-ci.json", ".github/workflows/dinext-acceptance.yml",
-                "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "package.json", "yarn.lock")
+                ".github/workflows/dinext-validation.yml", "pyproject.toml", "setup.py", "setup.cfg",
+                "requirements.txt", "package.json", "yarn.lock")
 
 
 def key(source):
@@ -91,8 +92,18 @@ def restore(source):
     bench.install(recipe["order"][recipe["order"].index(APP):])
     bench.finish_setup(app=APP)
     bench.run(BENCH / "env/bin/python", RUNTIME / "site_seed.py", SITE, cwd=BENCH / "sites")
-    bench.site("execute", "erpnext.setup.utils.before_tests")
     return bench
+
+
+def run_unit(source, bench, reports):
+    from parallel_ci import junit_cases
+
+    report = reports / f"{APP}-unit.xml"
+    arguments = ["run-tests", "--app", APP, f"--junit-xml-output={report}"]
+    if json.loads((source / ".github/dinext-ci.json").read_text()).get("skip_test_records"):
+        arguments.append("--skip-test-records")
+    bench.site(*arguments)
+    junit_cases(report, reject_skipped=False)
 
 
 def main():
@@ -112,10 +123,13 @@ def main():
     if operation == "prepare":
         prepare(source)
         return
-    if operation not in {"restore", "run"}:
+    if operation not in {"restore", "run", "unit"}:
         raise SystemExit("Unexpected liquidity CI operation")
     bench = restore(source)
+    if operation == "unit":
+        run_unit(source, bench, Path(args[0]))
     if operation == "run":
+        bench.site("execute", "erpnext.setup.utils.before_tests")
         os.environ["LIQUIDITY_BENCH_DIR"] = str(bench.path)
         artifact = Path(os.environ["RUNNER_TEMP"])
         app = bench.path / "apps" / APP
