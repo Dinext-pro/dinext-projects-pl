@@ -5,8 +5,6 @@ on:
     paths:
       - .github/ci/liquidity_bench.py
       - .github/dinext-ci.json
-      - .github/workflows/dinext-acceptance.yml
-      - .github/workflows/dinext-validation.yml
       - .github/workflows/liquidity-ci-image.yml
       - pyproject.toml
       - setup.py
