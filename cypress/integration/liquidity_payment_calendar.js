@@ -1688,6 +1688,10 @@ describe("Liquidity Payment Calendar", () => {
 		cy.openLiquidity(context);
 		cy.liquidityPlan(true);
 		cy.get("[data-testid=liquidity-depth]").select("5");
+		cy.get(grid).should("have.attr", "aria-busy", "false");
+		cy.window().should((win) =>
+			expect(win.frappe.query_report.__liquidityView.depth).to.eq(5)
+		);
 		for (const theme of ["light", "dark"]) {
 			cy.window().then((win) =>
 				win.document.documentElement.setAttribute("data-theme", theme)

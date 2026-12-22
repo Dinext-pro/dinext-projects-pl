@@ -12,26 +12,18 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-SCROLLBAR_CASE = "UI-04 scrolls a large tree with a pinned name column and switches metrics"
-
-
-def browser(bench, run, env, group, scrollbar_only):
+def browser(bench, run, env, group):
 	app = bench / "apps/dinext_projects_pl"
 	credentials = Path("/tmp/liquidity-ui-context.json")
 	site = "ci.test"
 	env["CYPRESS_reporter"] = "junit"
-	suffix = "full"
-	if group is not None:
-		suffix = str(group)
-		env["CYPRESS_liquidityGroup"] = str(group)
-		env["CYPRESS_liquidityGroupCount"] = "4"
-		env["CYPRESS_liquidityTestPattern"] = f"^(?!{SCROLLBAR_CASE}$)"
-	elif scrollbar_only:
-		suffix = "scrollbar"
-		env["CYPRESS_liquidityTestPattern"] = f"^{SCROLLBAR_CASE}$"
+	suffix = "full" if group is None else str(group)
 	env["CYPRESS_reporterOptions"] = json.dumps(
 		{"mochaFile": f"cypress/results/liquidity-{suffix}-[hash].xml", "toConsole": True}
 	)
+	if group is not None:
+		env["CYPRESS_liquidityGroup"] = str(group)
+		env["CYPRESS_liquidityGroupCount"] = "4"
 
 	run("bench", "use", site)
 	common = bench / "sites/common_site_config.json"
@@ -94,7 +86,7 @@ def browser(bench, run, env, group, scrollbar_only):
 					process.wait()
 			credentials.unlink(missing_ok=True)
 
-	verify_browser_reports(app / "cypress/results", full=group is None and not scrollbar_only)
+	verify_browser_reports(app / "cypress/results", full=group is None)
 
 
 def verify_browser_reports(path, *, full):
@@ -152,7 +144,6 @@ def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	mode = parser.add_mutually_exclusive_group()
 	mode.add_argument("--browser-group", type=int, choices=range(4))
-	mode.add_argument("--scrollbar-only", action="store_true")
 	mode.add_argument("--benchmark-only", action="store_true")
 	mode.add_argument("--verify-reports", type=Path)
 	args = parser.parse_args()
@@ -169,8 +160,8 @@ def main():
 		subprocess.run(command, cwd=bench, env=env, check=True, timeout=1200)
 
 	if not args.benchmark_only:
-		browser(bench, run, env, args.browser_group, args.scrollbar_only)
-	if args.browser_group is None and not args.scrollbar_only:
+		browser(bench, run, env, args.browser_group)
+	if args.browser_group is None:
 		benchmark(run)
 
 
