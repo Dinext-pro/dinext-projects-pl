@@ -35,5 +35,8 @@ jobs:
       frontend_tests: false
   acceptance:
     name: Acceptance
+    permissions:
+      contents: read
+      packages: read
     if: github.event_name == 'pull_request'
     uses: ./.github/workflows/dinext-acceptance.yml

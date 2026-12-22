@@ -151,7 +151,7 @@ def main():
 		verify_browser_reports(args.verify_reports, full=True)
 		return
 
-	bench = Path(os.environ["RUNNER_TEMP"]) / "dinext-test-bench"
+	bench = Path(os.getenv("LIQUIDITY_BENCH_DIR") or Path(os.environ["RUNNER_TEMP"]) / "dinext-test-bench")
 	env = dict(os.environ, DEV_SERVER="1", FRAPPE_SITE="ci.test", LIQUIDITY_TEST_URL="http://127.0.0.1:8001")
 	for setting in ("ELECTRON_RUN_AS_NODE", "CYPRESS_liquidityTestPattern", "CYPRESS_liquidityGroup", "CYPRESS_liquidityGroupCount"):
 		env.pop(setting, None)
