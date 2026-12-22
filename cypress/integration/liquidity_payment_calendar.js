@@ -1,6 +1,11 @@
 const API = "dinext_projects_pl.liquidity.api.";
+let caseIndex = 0;
 const testCase = (name, fn) => {
 	const pattern = Cypress.env("liquidityTestPattern");
+	const group = Cypress.env("liquidityGroup");
+	const groupCount = Cypress.env("liquidityGroupCount");
+	const index = caseIndex++;
+	if (groupCount !== undefined && index % Number(groupCount) !== Number(group)) return;
 	if (!pattern || new RegExp(pattern).test(name)) it(name, fn);
 };
 const grid = "[data-testid=liquidity-grid]";
