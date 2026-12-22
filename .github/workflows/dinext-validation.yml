@@ -28,12 +28,51 @@ jobs:
           test "$GITHUB_REF" = "refs/tags/$GITHUB_REF_NAME"
   validation:
     name: Validation
-    uses: Dinext-pro/dinext-common/.github/workflows/dinext-reusable.yml@main
+    needs: prepared-image
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      packages: read
+    uses: Dinext-pro/dinext-common/.github/workflows/dinext-reusable.yml@5afc3d2a6ee7d7a41c846940144ec7afd3c928d1
     with:
-      support_ref: main
+      support_ref: ebf810420404d802ecd1d11bf5f331dd70ebe492
       mode: frappe-app
       frontend_tests: false
+      app_unit_image: ${{ needs.prepared-image.outputs.image }}
+  prepared-image:
+    name: Select the verified liquidity Bench
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (vars.DINEXT_LIQUIDITY_CI_ENABLED == 'true' ||
+       vars.DINEXT_LIQUIDITY_CI_PILOT_PR == format('{0}', github.event.pull_request.number))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Verify recipe and digest availability
+      id: image
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DINEXT_LIQUIDITY_CI_IMAGE: ${{ vars.DINEXT_LIQUIDITY_CI_IMAGE }}
+      run: |
+        printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin || true
+        python3 .github/ci/liquidity_bench.py resolve . >> "$GITHUB_OUTPUT"
+
   acceptance:
     name: Acceptance
-    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      packages: read
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: prepared-image
     uses: ./.github/workflows/dinext-acceptance.yml
+    with:
+      image: ${{ needs.prepared-image.outputs.image }}
