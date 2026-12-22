@@ -1661,6 +1661,8 @@ describe("Liquidity Payment Calendar", () => {
 	});
 
 	testCase("UI-04 scrolls a large tree with a pinned name column and switches metrics", () => {
+		const topScroll = grid + " .dinext-table-hscroll-top-viewport";
+		const tableScroll = grid + " .ag-body-horizontal-scroll-viewport";
 		const assertTopScrollbar = () =>
 			cy.get(grid).should(($grid) => {
 				const header = $grid[0].querySelector(".ag-header");
@@ -1704,12 +1706,14 @@ describe("Liquidity Payment Calendar", () => {
 						)
 					);
 				}
-				assertTopScrollbar();
 				cy.get(grid + " .ag-body-viewport").scrollTo("bottom", {
 					ensureScrollable: false,
 				});
-				cy.get(grid + " .dinext-table-hscroll-top-viewport").scrollTo("right");
-				cy.get(grid + " .ag-body-horizontal-scroll-viewport").should(($viewport) =>
+				assertTopScrollbar();
+				cy.get(topScroll).scrollTo("left");
+				cy.get(tableScroll).should(($viewport) => expect($viewport[0].scrollLeft).to.equal(0));
+				cy.get(topScroll).scrollTo("right");
+				cy.get(tableScroll).should(($viewport) =>
 					expect(
 						$viewport[0].scrollLeft,
 						"top scrollbar scrolls the table"
