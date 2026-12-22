@@ -2,7 +2,11 @@ name: Dinext acceptance
 'on':
   push:
     tags: ['v*', 'dinext/**']
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      image:
+        type: string
+        default: ''
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -20,10 +24,23 @@ jobs:
         run: |
           test "$GITHUB_REF_TYPE" = tag
           test "$GITHUB_REF" = "refs/tags/$GITHUB_REF_NAME"
-  cypress:
-    name: Cypress acceptance
+  profile:
+    name: Liquidity ${{ matrix.profile }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [server, benchmark, browser-0, browser-1, browser-2, browser-3]
+    env:
+      CI: 'true'
+      DINEXT_DEPLOY_ENABLED: 'false'
+      DINEXT_NOTIFICATIONS_ENABLED: 'false'
+      DINEXT_DOCS_AGENT_ENABLED: '0'
+      DINEXT_WIKI_PUBLISH_ENABLED: '0'
     services:
       mariadb:
         image: mariadb:10.6
@@ -43,19 +60,32 @@ jobs:
       with:
         persist-credentials: false
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      if: inputs.image == ''
       with:
         repository: Dinext-pro/dinext-common
         ref: ebf810420404d802ecd1d11bf5f331dd70ebe492
         path: ci-support
         persist-credentials: false
         sparse-checkout: .github/ci
+    - name: Check out shared Bench preparation
+      if: matrix.profile != 'server' && inputs.image == ''
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        repository: Dinext-pro/dinext-common
+        ref: 6bfac99263af1a2c8ebcd4c37f179bd49ea58fdc
+        path: ci-bench
+        persist-credentials: false
+        sparse-checkout: .github/ci
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      if: inputs.image == ''
       with:
         python-version: '3.11'
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      if: inputs.image == ''
       with:
         node-version: '20'
     - name: Install test environment tools
+      if: inputs.image == ''
       run: 'sudo apt-get update -qq
 
         sudo apt-get install -y -qq mariadb-client libmariadb-dev libmariadb-dev-compat
@@ -76,31 +106,108 @@ jobs:
 
         '
     - name: Install ephemeral bench and run tests
-      env:
-        CI: 'true'
-        DINEXT_DEPLOY_ENABLED: 'false'
-        DINEXT_NOTIFICATIONS_ENABLED: 'false'
-        DINEXT_DOCS_AGENT_ENABLED: '0'
-        DINEXT_WIKI_PUBLISH_ENABLED: '0'
+      if: matrix.profile == 'server' && inputs.image == ''
       run: python ci-support/.github/ci/bench_tests.py "$GITHUB_WORKSPACE"
-    - name: Run all liquidity browser acceptance scenarios
+    - name: Prepare the same pinned site for the liquidity checks
+      if: matrix.profile != 'server' && inputs.image == ''
       env:
-        CI: 'true'
-        DINEXT_DEPLOY_ENABLED: 'false'
-        DINEXT_NOTIFICATIONS_ENABLED: 'false'
-        DINEXT_DOCS_AGENT_ENABLED: '0'
-        DINEXT_WIKI_PUBLISH_ENABLED: '0'
-      run: python .github/ci/liquidity_ui.py
+        PYTHONPATH: ci-bench/.github/ci
+      run: |
+        python - <<'PYTHON'
+        import json
+        import os
+        from pathlib import Path
+
+        from bench_tests import Bench, dependency_order
+
+        source = Path(os.environ["GITHUB_WORKSPACE"])
+        work = Path(os.environ["RUNNER_TEMP"])
+        support = source / "ci-support/.github/ci"
+        config = json.loads((source / ".github/dinext-ci.json").read_text())
+        catalog = json.loads((support / "public-apps.json").read_text())
+        app = config["app"]
+        order = dependency_order(catalog, config)
+        bench = Bench(work / "dinext-test-bench", work / "dinext-ci-inputs")
+        bench.prepare_sources(source, app, catalog, order)
+        bench.new_site()
+        bench.install(order)
+        bench.finish_setup()
+        bench.run(bench.path / "env/bin/python", support / "site_seed.py", "ci.test", cwd=bench.path / "sites")
+        bench.site("execute", "erpnext.setup.utils.before_tests")
+        PYTHON
+        test "$(git -C "$RUNNER_TEMP/dinext-test-bench/apps/dinext_projects_pl" rev-parse HEAD)" = "$(git rev-parse HEAD)"
+    - name: Run the liquidity browser group
+      if: startsWith(matrix.profile, 'browser-') && inputs.image == ''
+      env:
+        LIQUIDITY_PROFILE: ${{ matrix.profile }}
+      run: python .github/ci/liquidity_ui.py --browser-group "${LIQUIDITY_PROFILE#browser-}"
+    - name: Run the isolated benchmark on 10,000 source documents
+      if: matrix.profile == 'benchmark' && inputs.image == ''
+      run: python .github/ci/liquidity_ui.py --benchmark-only
+    - name: Run liquidity checks on the verified prepared Bench
+      if: inputs.image != ''
+      env:
+        GH_TOKEN: ${{ github.token }}
+        IMAGE: ${{ inputs.image }}
+        LIQUIDITY_PROFILE: ${{ matrix.profile }}
+      run: |
+        set -euo pipefail
+        [[ "$IMAGE" =~ ^ghcr\.io/dinext-pro/dinext-projects-pl-ci-bench@sha256:[0-9a-f]{64}$ ]]
+        mkdir -p "$RUNNER_TEMP/liquidity-fast"
+        printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        case "$LIQUIDITY_PROFILE" in
+          server) suite=(unit /source /reports) ;;
+          benchmark) suite=(run /source --benchmark-only) ;;
+          browser-*) suite=(run /source --browser-group "${LIQUIDITY_PROFILE#browser-}") ;;
+          *) exit 2 ;;
+        esac
+        docker run --rm --network host --shm-size 1g -e GITHUB_SHA -e GITHUB_RUN_ID \
+          -e RUNNER_TEMP=/reports -e GITHUB_STEP_SUMMARY=/reports/summary.md \
+          --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$RUNNER_TEMP/liquidity-fast:/reports" \
+          "$IMAGE" python /source/.github/ci/liquidity_bench.py "${suite[@]}"
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       if: always()
       with:
-        name: liquidity-acceptance-results
-        path: '${{ runner.temp }}/*-unit.xml
-
+        name: liquidity-evidence-${{ matrix.profile }}
+        path: |
+          ${{ runner.temp }}/*-unit.xml
           ${{ runner.temp }}/dinext-test-bench/apps/dinext_projects_pl/cypress/results/
-
           ${{ runner.temp }}/liquidity-benchmark.json
-
-          ${{ runner.temp }}/dinext-test-bench/apps/dinext_projects_pl/cypress/screenshots/'
+          ${{ runner.temp }}/dinext-test-bench/apps/dinext_projects_pl/cypress/screenshots/
+          ${{ runner.temp }}/liquidity-fast/
         if-no-files-found: error
         retention-days: 14
+        overwrite: true
+
+  cypress:
+    name: Cypress acceptance
+    needs: profile
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+    - name: Require the server suite, benchmark and all browser groups
+      env:
+        RESULT: ${{ needs.profile.result }}
+      run: test "$RESULT" = success
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: liquidity-evidence-*
+        path: ${{ runner.temp }}/liquidity-evidence
+        merge-multiple: true
+    - name: Verify the complete liquidity acceptance evidence
+      run: |
+        reports="$RUNNER_TEMP/liquidity-evidence"
+        test -n "$(find "$reports" -name 'dinext_projects_pl-unit.xml' -print -quit)"
+        test -n "$(find "$reports" -name 'liquidity-benchmark.json' -print -quit)"
+        python3 .github/ci/liquidity_ui.py --verify-reports "$reports"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: liquidity-acceptance-results
+        path: ${{ runner.temp }}/liquidity-evidence/
+        if-no-files-found: error
+        retention-days: 14
+        overwrite: true

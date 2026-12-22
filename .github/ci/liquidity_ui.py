@@ -1,5 +1,6 @@
 """Run real browser acceptance on the disposable bench prepared by Dinext CI."""
 
+import argparse
 import json
 import os
 import platform
@@ -11,21 +12,18 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def main():
-	bench = Path(os.environ["RUNNER_TEMP"]) / "dinext-test-bench"
+def browser(bench, run, env, group):
 	app = bench / "apps/dinext_projects_pl"
 	credentials = Path("/tmp/liquidity-ui-context.json")
 	site = "ci.test"
-	env = dict(os.environ, DEV_SERVER="1", FRAPPE_SITE=site, LIQUIDITY_TEST_URL="http://127.0.0.1:8001")
-	env.pop("ELECTRON_RUN_AS_NODE", None)
-	env.pop("CYPRESS_liquidityTestPattern", None)
 	env["CYPRESS_reporter"] = "junit"
+	suffix = "full" if group is None else str(group)
 	env["CYPRESS_reporterOptions"] = json.dumps(
-		{"mochaFile": "cypress/results/liquidity-[hash].xml", "toConsole": True}
+		{"mochaFile": f"cypress/results/liquidity-{suffix}-[hash].xml", "toConsole": True}
 	)
-
-	def run(*args):
-		subprocess.run(args, cwd=bench, env=env, check=True, timeout=1200)
+	if group is not None:
+		env["CYPRESS_liquidityGroup"] = str(group)
+		env["CYPRESS_liquidityGroupCount"] = "4"
 
 	run("bench", "use", site)
 	common = bench / "sites/common_site_config.json"
@@ -88,17 +86,26 @@ def main():
 					process.wait()
 			credentials.unlink(missing_ok=True)
 
-	reports = sorted((app / "cypress/results").glob("liquidity-*.xml"))
+	verify_browser_reports(app / "cypress/results", full=group is None)
+
+
+def verify_browser_reports(path, *, full):
+	reports = sorted(path.rglob("liquidity-*.xml"))
 	cases = [case for report in reports for case in ET.parse(report).iter("testcase")]
-	assert len(cases) == 63, f"Expected all 63 UI cases, found {len(cases)}"
-	assert len({case.attrib["name"] for case in cases}) == 63, "Duplicate UI cases"
+	assert cases, "No liquidity UI cases ran"
+	if full:
+		assert len(cases) == 63, f"Expected all 63 UI cases, found {len(cases)}"
+	assert len({case.attrib["name"] for case in cases}) == len(cases), "Duplicate UI cases"
 	assert not any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped"))
 	with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
 		summary.write(
-			"### Liquidity UI acceptance\n\n63 passed; 0 failures/errors/skips. Real ERPNext documents and browser.\n"
+			f"### Liquidity UI acceptance\n\n{len(cases)} passed with real ERPNext documents and browser.\n"
 		)
-	# A separate CLI run after the browser has stopped makes the 10k performance
-	# gate reproducible on the declared hosted runner, without competing tests.
+
+
+def benchmark(run):
+	credentials = Path("/tmp/liquidity-ui-context.json")
+	site = "ci.test"
 	try:
 		run("bench", "--site", site, "execute", "dinext_projects_pl.tests.liquidity_ui_helpers.bootstrap")
 		run(
@@ -131,6 +138,31 @@ def main():
 		with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
 			summary.write(f"\n10,000-source {operation}: {values}; target ≤{limit}s for every run.\n")
 		assert all(0 < value <= limit for value in values), (operation, values, limit)
+
+
+def main():
+	parser = argparse.ArgumentParser(description=__doc__)
+	mode = parser.add_mutually_exclusive_group()
+	mode.add_argument("--browser-group", type=int, choices=range(4))
+	mode.add_argument("--benchmark-only", action="store_true")
+	mode.add_argument("--verify-reports", type=Path)
+	args = parser.parse_args()
+	if args.verify_reports is not None:
+		verify_browser_reports(args.verify_reports, full=True)
+		return
+
+	bench = Path(os.getenv("LIQUIDITY_BENCH_DIR") or Path(os.environ["RUNNER_TEMP"]) / "dinext-test-bench")
+	env = dict(os.environ, DEV_SERVER="1", FRAPPE_SITE="ci.test", LIQUIDITY_TEST_URL="http://127.0.0.1:8001")
+	for setting in ("ELECTRON_RUN_AS_NODE", "CYPRESS_liquidityTestPattern", "CYPRESS_liquidityGroup", "CYPRESS_liquidityGroupCount"):
+		env.pop(setting, None)
+
+	def run(*command):
+		subprocess.run(command, cwd=bench, env=env, check=True, timeout=1200)
+
+	if not args.benchmark_only:
+		browser(bench, run, env, args.browser_group)
+	if args.browser_group is None:
+		benchmark(run)
 
 
 if __name__ == "__main__":

@@ -32,10 +32,18 @@ jobs:
   validation:
     name: Release validation
     needs: preflight
+    permissions:
+      actions: read
+      contents: read
+      packages: read
     uses: ./.github/workflows/dinext-validation.yml
   acceptance:
     name: Release acceptance
     needs: preflight
+    permissions:
+      actions: read
+      contents: read
+      packages: read
     uses: ./.github/workflows/dinext-acceptance.yml
   publish:
     name: Publish verified release
