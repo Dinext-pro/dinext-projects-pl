@@ -1,7 +1,7 @@
 name: Prepare liquidity CI image
 on:
   push:
-    branches: [develop]
+    branches: [feature/liquidity-ci-image-bootstrap]
     paths:
       - .github/ci/liquidity_bench.py
       - .github/dinext-ci.json
@@ -21,7 +21,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   prepare:
-    if: github.repository == 'Dinext-pro/dinext-projects-pl' && github.ref == 'refs/heads/develop'
+    if: >-
+      github.repository == 'Dinext-pro/dinext-projects-pl' &&
+      github.ref == 'refs/heads/feature/liquidity-ci-image-bootstrap' && github.actor_id == '132717451'
     name: Build and restore the liquidity Bench
     runs-on: ubuntu-24.04
     timeout-minutes: 35
