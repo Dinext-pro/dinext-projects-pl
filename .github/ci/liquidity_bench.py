@@ -16,8 +16,8 @@ RUNTIME = HOME / "liquidity-ci"
 IMAGE_REPOSITORY = "ghcr.io/dinext-pro/dinext-projects-pl-ci-bench"
 SHARED_REVISION = "6bfac99263af1a2c8ebcd4c37f179bd49ea58fdc"
 LEGACY_REVISION = "ebf810420404d802ecd1d11bf5f331dd70ebe492"
-RECIPE_FILES = (".github/ci/liquidity_bench.py", ".github/dinext-ci.json", ".github/workflows/dinext-acceptance.yml",
-                ".github/workflows/dinext-validation.yml", "pyproject.toml", "setup.py", "setup.cfg",
+RECIPE_FILES = (".github/ci/liquidity_bench.py", ".github/dinext-ci.json", ".github/workflows/liquidity-ci-image.yml",
+                "pyproject.toml", "setup.py", "setup.cfg",
                 "requirements.txt", "package.json", "yarn.lock")
 
 
